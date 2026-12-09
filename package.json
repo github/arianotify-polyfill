@@ -22,7 +22,7 @@
   },
   "devDependencies": {
     "@esm-bundle/chai": "^4.3.4-fix.0",
-    "@guidepup/guidepup": "^0.40.0",
+    "@guidepup/guidepup": "^0.41.0",
     "@guidepup/playwright": "^0.21.0",
     "@playwright/test": "^1.48.0",
     "@web/test-runner": "^1.0.0"
