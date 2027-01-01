@@ -64,5 +64,104 @@ export async function tests() {
       expect(calls).to.have.length(1);
       expect(calls[0][1]).to.equal("High-priority message");
     });
+
+    describe("hidden sources", () => {
+      let parent;
+      let target;
+
+      beforeEach(() => {
+        parent = document.createElement("div");
+        target = document.createElement("button");
+        parent.append(target);
+        container.append(parent);
+      });
+
+      afterEach(() => parent.remove());
+
+      async function expectIgnored() {
+        target.ariaNotify("Hidden");
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(container.querySelectorAll("[aria-live]").length).to.equal(0);
+      }
+
+      for (const [reason, hide] of [
+        ["hidden", () => target.setAttribute("hidden", "")],
+        ["hidden until found", () => target.setAttribute("hidden", "until-found")],
+        ["a hidden ancestor", () => parent.setAttribute("hidden", "")],
+        ["skipped content", () => parent.style.setProperty("content-visibility", "hidden")],
+        ["display: none", () => parent.style.setProperty("display", "none")],
+        ["visibility: hidden", () => parent.style.setProperty("visibility", "hidden")],
+        ["visibility: collapse", () => target.style.setProperty("visibility", "collapse")],
+        ["aria-hidden", () => target.setAttribute("aria-hidden", "true")],
+        ["an aria-hidden ancestor", () => parent.setAttribute("aria-hidden", "TrUe")],
+      ]) {
+        it(`does not create a live region for ${reason}`, async () => {
+          target.setAttribute("aria-hidden", "false");
+          hide();
+          await expectIgnored();
+        });
+      }
+
+      for (const attr of ["aria-hidden", "inert"]) {
+        it(`checks ${attr} on the assigned slot`, async () => {
+          const slot = document.createElement("slot");
+          slot.setAttribute(attr, "true");
+          parent.attachShadow({ mode: "open" }).append(slot);
+          await expectIgnored();
+        });
+      }
+
+      it("allows visible controls in forms with named fields", async () => {
+        const form = document.createElement("form");
+        for (const name of ["matches", "hasAttribute"]) {
+          const field = document.createElement("input");
+          field.name = name;
+          form.append(field);
+        }
+        parent.append(form);
+        form.append(target);
+
+        target.ariaNotify("Saved");
+        const region = container.querySelector("[aria-live]");
+        const calls = spyOn(region, "handleMessage");
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(calls.map(([, text]) => text)).to.deep.equal(["Saved"]);
+      });
+
+      it("allows visible descendants and focused controls", async () => {
+        parent.style.visibility = "hidden";
+        target.style.visibility = "visible";
+        target.ariaNotify("Visible");
+        const region = container.querySelector("[aria-live]");
+        const calls = spyOn(region, "handleMessage");
+
+        target.focus();
+        parent.setAttribute("aria-hidden", "true");
+        target.ariaNotify("Focused");
+
+        await new Promise((resolve) => setTimeout(resolve, 750));
+        expect(calls.map(([, text]) => text)).to.deep.equal(["Visible", "Focused"]);
+      });
+
+      it("skips sources hidden at the call or when their turn arrives", async () => {
+        container.ariaNotify("First");
+        const region = container.querySelector("[aria-live]");
+        const calls = spyOn(region, "handleMessage");
+
+        parent.hidden = true;
+        parent.ariaNotify("Hidden at call");
+        parent.hidden = false;
+        target.ariaNotify("Hidden while waiting");
+        target.hidden = true;
+
+        // Existing inert checks still apply only when the message is processed.
+        parent.inert = true;
+        parent.ariaNotify("Last");
+        parent.inert = false;
+
+        await new Promise((resolve) => setTimeout(resolve, 1100));
+        expect(calls.map(([, text]) => text)).to.deep.equal(["First", "Last"]);
+      });
+    });
   });
 }
