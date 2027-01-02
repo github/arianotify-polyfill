@@ -40,6 +40,70 @@ if (
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  /** @param {Element} element */
+  function getOwnerDocument(element) {
+    // A named control can shadow ownerDocument on its form.
+    return Reflect.get(Node.prototype, "ownerDocument", element);
+  }
+
+  /**
+   * @param {Element} element
+   * @param {{ checkInert?: boolean }} [options]
+   */
+  function isHidden(element, { checkInert = false } = {}) {
+    // A named control can shadow DOM methods and properties on its form.
+    const { matches, hasAttribute } = Element.prototype;
+    const doc = getOwnerDocument(element);
+    const root = /** @type {Document | ShadowRoot} */ (Node.prototype.getRootNode.call(element));
+    const style = getComputedStyle(element);
+    // Descendants can override inherited visibility. Some browsers
+    // return empty visibility for nodes outside the flat tree.
+    if (style.visibility !== "visible") return true;
+    if (
+      style.contentVisibility === "hidden" &&
+      matches.call(element, '[hidden="until-found" i]')
+    ) return true;
+
+    // Only use a positive result to skip ancestor style checks. Elements
+    // without boxes (e.g. display: contents) can still be accessible.
+    const checkStyles = !Element.prototype.checkVisibility?.call(element);
+    /** @type {Element | null} */
+    let node = element;
+    while (node) {
+      if (checkInert && hasAttribute.call(node, "inert")) return true;
+      // aria-hidden cannot hide the document roots or the focused control.
+      if (
+        node !== doc.documentElement &&
+        node !== doc.body &&
+        matches.call(node, '[aria-hidden="true" i]') &&
+        root.activeElement !== element
+      ) return true;
+
+      if (checkStyles) {
+        const css = node === element ? style : getComputedStyle(node);
+        if (css.display === "none") return true;
+        if (
+          node !== element &&
+          css.contentVisibility === "hidden" &&
+          css.display !== "inline" &&
+          css.display !== "contents"
+        ) return true;
+        if (matches.call(node, "details:not([open]) > :not(summary:first-of-type)")) return true;
+      }
+
+      if (node instanceof HTMLFormElement) {
+        /** @type {ParentNode | null} */
+        const parent = Reflect.get(Node.prototype, "parentNode", node);
+        node = Reflect.get(Element.prototype, "assignedSlot", node) ||
+          (parent instanceof ShadowRoot ? parent.host : Reflect.get(Node.prototype, "parentElement", node));
+      } else {
+        node = node.assignedSlot || node.parentElement ||
+          (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null);
+      }
+    }
+    return false;
+  }
+
   class Message {
     /** @type {Element} */
     element;
@@ -69,11 +133,10 @@ if (
     #canAnnounce() {
       return (
         this.element.isConnected &&
-        // Elements within inert containers should not be announced.
-        !this.element.closest("[inert]") &&
+        !isHidden(this.element, { checkInert: true }) &&
         // If there is a modal element on the page, everything outside of it is implicitly inert.
         // This can be checked by seeing if the element is within the modal, if the modal is present.
-        (this.element.ownerDocument
+        (getOwnerDocument(this.element)
           .querySelector(CSS.supports("selector(:modal)") ? ":modal" : "dialog[open]")
           ?.contains(this.element) ??
           true)
@@ -126,6 +189,10 @@ if (
      * @returns {void}
      */
     enqueue(message) {
+      // A hidden source may become visible while waiting. Keep connection,
+      // inertness and modal checks at announcement time.
+      if (message.element.isConnected && isHidden(message.element)) return;
+
       const { priority } = message;
 
       if (priority === "high") {
