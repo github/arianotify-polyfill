@@ -40,6 +40,12 @@ if (
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  /** @param {Element} element */
+  function getOwnerDocument(element) {
+    // A named control can shadow ownerDocument on its form.
+    return Reflect.get(Node.prototype, "ownerDocument", element);
+  }
+
   /**
    * @param {Element} element
    * @param {{ checkInert?: boolean }} [options]
@@ -47,7 +53,7 @@ if (
   function isHidden(element, { checkInert = false } = {}) {
     // A named control can shadow DOM methods and properties on its form.
     const { matches, hasAttribute } = Element.prototype;
-    const doc = element.ownerDocument;
+    const doc = getOwnerDocument(element);
     const root = /** @type {Document | ShadowRoot} */ (Node.prototype.getRootNode.call(element));
     const style = getComputedStyle(element);
     // Descendants can override inherited visibility. Some browsers
@@ -130,7 +136,7 @@ if (
         !isHidden(this.element, { checkInert: true }) &&
         // If there is a modal element on the page, everything outside of it is implicitly inert.
         // This can be checked by seeing if the element is within the modal, if the modal is present.
-        (this.element.ownerDocument
+        (getOwnerDocument(this.element)
           .querySelector(CSS.supports("selector(:modal)") ? ":modal" : "dialog[open]")
           ?.contains(this.element) ??
           true)

@@ -128,6 +128,46 @@ export async function tests() {
         expect(calls.map(([, text]) => text)).to.deep.equal(["Saved"]);
       });
 
+      function formWithOwnerDocumentField() {
+        const form = document.createElement("form");
+        const field = document.createElement("input");
+        field.name = "ownerDocument";
+        form.append(field);
+        return form;
+      }
+
+      it("ignores aria-hidden on the body for forms with an ownerDocument field", async () => {
+        const form = formWithOwnerDocumentField();
+        parent.append(form);
+        document.body.setAttribute("aria-hidden", "true");
+        try {
+          form.ariaNotify("Saved");
+          const region = container.querySelector("[aria-live]");
+          expect(region).to.exist;
+          const calls = spyOn(region, "handleMessage");
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          expect(calls.map(([, text]) => text)).to.deep.equal(["Saved"]);
+        } finally {
+          document.body.removeAttribute("aria-hidden");
+        }
+      });
+
+      it("skips a form with an ownerDocument field outside the active modal", async () => {
+        const form = formWithOwnerDocumentField();
+        const dialog = document.createElement("dialog");
+        document.body.append(form, dialog);
+        try {
+          dialog.showModal();
+          form.ariaNotify("Outside");
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          expect(document.querySelectorAll("[aria-live]").length).to.equal(0);
+        } finally {
+          dialog.close();
+          dialog.remove();
+          form.remove();
+        }
+      });
+
       it("allows visible descendants and focused controls", async () => {
         parent.style.visibility = "hidden";
         target.style.visibility = "visible";
